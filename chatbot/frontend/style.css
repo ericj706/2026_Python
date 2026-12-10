@@ -18,6 +18,8 @@ input, textarea, button { font: inherit; padding: 12px; border-radius: 10px; }
 input { flex: 1; min-width: 0; border: 1px solid #8ba8a0; }
 button { background: #124d43; color: white; border: 0; cursor: pointer; }
 button:disabled { opacity: .6; cursor: wait; }
+.example-question { margin-top: 8px; background: #edf4f2; color: #124d43; }
+.message.tool-summary { font-size: .875rem; }
 .status { min-height: 1.4em; margin: 8px 0 0; font-size: .875rem; }
 .document-panel { background: #f5faf8; border-bottom: 1px solid #d9e7e3; }
 .document-panel summary { padding: 16px 24px; cursor: pointer; font-weight: 700; }

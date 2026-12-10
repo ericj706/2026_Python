@@ -123,11 +123,11 @@ def rag_chain( contents ):
 from langchain_core.tools import tool # 랭그래프(에이전트) 에서 제공 하는 기능/도구
 # 5-1) 도구1 # LLM이 사용 가능 하도록 다양한 함수/기능 제공 / MCP( 다른 서버 연결 )
 @tool 
-def search_rag( contents ) :
+def search_rag( contents : str ) -> str:
     # 중요!!! , """ LLM 이 해당 tool(도구) 사용 해야하는 판단 근거 설명"""
     """사내 규정, 사내 보안 수칙, 교환 및 반품 정책, 배송 안내 등 내부 문서를 검색할 때 사용합니다."""
     results = search_chunks( contents ) # 1. LLM 참고할 유사한 청크 찾기 
-    content_text = ""# 2. 청크자료 정리 - 유사도,원문,출처 포함하면 좋다. 
+    content_text = ""   # 2. 청크자료 정리 - 유사도,원문,출처 포함하면 좋다. 
     for r in results :
         if r['유사도'] >= 0.35 : # 유사도가 35% 이상이면 사용 
             content_text += f'-[청크 {r['청크번호']} 유사도:{r['유사도']} 원문:{r['원문']} ] \n'
@@ -136,7 +136,7 @@ def search_rag( contents ) :
     return content_text 
 
 @tool
-def shipping_fee( order_amount , island  ) :
+def shipping_fee( order_amount : int , island : bool ) -> str:
     """주문 금액(order_amount)과 제주/도서산간 여부(island)를 받아 최종 배송비 계산할 때 사용합니다."""
     base_fee = 0 if order_amount >= 50000 else 3000
     extra_fee = 3000 if island else 0 
@@ -146,14 +146,39 @@ def shipping_fee( order_amount , island  ) :
 tools = [ search_rag , shipping_fee ] # 리스트에 여러개 tool 함수 담아준다.
 LLM_WITH_TOOLS = LLM.bind_tools( tools ) # LLM 사용 가능 하도록 tools(리스트) 전달한다.
 
+
 # 5-2) 랭그래프 구성
-# (1) 상태 준비
+# (1) 상태 준비 : 현재 대화 상태(state/여러 툴 상태공유) 받아 LLM 다음 행동 결정하는 노드
 from langchain_core.messages import SystemMessage
-def agent_node(state) :
-    sys_msg = SystemMessage( content = 
-                            """사내 규정 및 고객 응대 AI에이전트 입니다.
-                                질문에 답하기 위해 필요한 도구(search_rag , shipping_fee)를 적극 활용하고,
-                                문서 검색 결과가 없으면 추측하지 말고 찾을 수 없다고 답변하세요.""")
-# (2) 상태 배치
-# (3) 툴 흐름 연결
-# (4) 실행
+def agent_node( state ) :  # 에이전트가 도구 활용 지침을 시스템 메시지 담기
+    sys_msg = SystemMessage( content = """사내 규정 및 고객 응대 AI에이전트 입니다. 
+    질문에 답하기 위해 필요한 도구(search_rag, shipping_fee )를 적극 활용하고,
+    문서 검색 결과가 없으면 추측하지 말고 찾을 수 없다고 답변하세요.""")
+    response = LLM_WITH_TOOLS.invoke( [sys_msg] + state['messages'] ) # 시스템 메시지와 누적된 대화내역 함께 전달 
+    return { "messages" : [response] } # LLM 응답 메시지를 messages 리스트에 추가한다. 
+
+# (2) 상태 (그래프) 배치, 설치: pip install langgraph
+from langgraph.graph import StateGraph, MessagesState
+workflow = StateGraph( MessagesState ) # 메시지 상태 구조를 사용하는 랭그래프 워크플로우 객체 생성 
+workflow.add_node( 'agent' , agent_node ) # 'agent' 라는 이름으로 LLM 판단 하고 상태 그래프 등록
+
+# (3) 툴 흐름 연결 
+from langgraph.prebuilt import ToolNode , tools_condition
+workflow.add_node( 'tools' , ToolNode( tools ) ) # ToolNode( 내가만든 툴리스트 )
+
+from langgraph.graph import START 
+workflow.add_edge( START, 'agent') # 랭그래프가 시작하면 연결한 노드 명 
+workflow.add_conditional_edges('agent',  tools_condition ) # 'agent' 노드가 실행 이후 분기 판단
+workflow.add_edge( 'tools' , 'agent' ) # 'tools 노드가 실행 이후 'agent' 순환 연결 
+# (4) 최종 플로우 조립 
+agent_graph = workflow.compile() # 정의된 노드/엣지 가 등록된 플로우 컴파일
+
+# 5-3) 랭그래프 서비스 실행 
+from langchain_core.messages import HumanMessage
+def rag_agent( contents ) :
+    # 5-2) 에서 정의한 그래프 플로우 가지고 LLM 시작 
+    # agent_graph.invoke( {"messages" : [HumanMessage(content= 사용자의프롬프트 )] } )
+    result = agent_graph.invoke( 
+        {"messages" : [HumanMessage(content= contents )] } 
+    )
+    return result['messages'][-1].content[0]['text'] # 에이전트 여러번 실행 가능하므로 [-1] 마지막의 답변만 반환

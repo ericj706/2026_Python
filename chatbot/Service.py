@@ -1,3 +1,5 @@
+from functools import lru_cache
+
 # 0) 공통 모델 
 import onnxruntime as ort 
 import numpy as np
@@ -27,14 +29,9 @@ DB_CONFIG = { 'host':'127.0.0.1', 'port':5432, 'dbname':'mydb','user':'root','pa
 # 3) LLM API 호출하여 RAG 
 # 제미나이 모델 API 설치, pip install langchain_google_genai 
 from langchain_google_genai import ChatGoogleGenerativeAI
-# 3-1) 키 발급( 강의자료 참고 )
-GEMINI_API_KEY = ""
-# 3-2) 모델 설정
-LLM = ChatGoogleGenerativeAI(
-    model = "gemini-3.5-flash-lite",
-    google_api_key = GEMINI_API_KEY, 
-    temperature=0.0 # 창의성 억제 0으로 하여금 내부 자료만 참고  
-)
+@lru_cache(maxsize=1)
+def get_llm():
+    return ChatGoogleGenerativeAI(model="gemini-3.5-flash-lite", temperature=0.0)
 # 3-3) RAG 서비스 
 def rag_gemini( contents ) : 
     results = search_chunks( contents ) # 1. LLM 참고할 유사한 청크 찾기 
@@ -48,7 +45,7 @@ def rag_gemini( contents ) :
     [참고 문서] {content_text}
     [질문] { contents }"""
     # 4. LLM 실행 ,  
-    response  = LLM.invoke( prompt_text )   # LLM 실행 , response = LLM.invoke( 프롬프트 )  
+    response  = get_llm().invoke( prompt_text )   # LLM 실행 , response = LLM.invoke( 프롬프트 )  
     answer = response.content[0]['text']               # LLM 답변 , response.content[0]['text']
     return {'질문' : contents , '답변':answer , '참고문서' : results }
 
@@ -106,7 +103,6 @@ rag_prompt =ChatPromptTemplate.from_messages([
 ])
 # 2) 체인 순서 정하기 , 프롬프트 -> LLM -> 파싱(StrOutputParser)
 from langchain_core.output_parsers import StrOutputParser 
-lang_chain = rag_prompt | LLM | StrOutputParser()
 # 4) 
 def rag_chain( contents ):
     results = search_chunks( contents ) # 1. 질문에 따른 유사도한 청크 찾기
@@ -114,6 +110,80 @@ def rag_chain( contents ):
     for r in results :
         content_text += f'-[청크 {r['청크번호']} 유사도:{r['유사도']} 원문:{r['원문']} ] \n'
     # 3. 3-3) 4 와 다르게 체인 사용
+    lang_chain = rag_prompt | get_llm() | StrOutputParser()
     answer = lang_chain.invoke( { 'content_text' : content_text , 'contents': contents } )
     # 4. 결과
     return {'질문' : contents , '답변':answer , '참고문서' : results }
+
+#5) 랭그래프에서 사용할 도구 만들기 
+from langchain_core.tools import tool # 랭그래프(에이전트) 에서 제공 하는 기능/도구
+# 5-1) 도구1 # LLM이 사용 가능 하도록 다양한 함수/기능 제공 / MCP( 다른 서버 연결 )
+@tool 
+def search_rag( contents : str ) -> str:
+    # 중요!!! , """ LLM 이 해당 tool(도구) 사용 해야하는 판단 근거 설명"""
+    """사내 규정, 사내 보안 수칙, 교환 및 반품 정책, 배송 안내 등 내부 문서를 검색할 때 사용합니다."""
+    results = search_chunks( contents ) # 1. LLM 참고할 유사한 청크 찾기 
+    content_text = ""   # 2. 청크자료 정리 - 유사도,원문,출처 포함하면 좋다. 
+    for r in results :
+        if r['유사도'] >= 0.35 : # 유사도가 35% 이상이면 사용 
+            content_text += f'-[청크 {r['청크번호']} 유사도:{r['유사도']} 원문:{r['원문']} ] \n'
+    if content_text == "" :
+        return "제공된 문서에서 관련 정보를 찾을 수 없습니다"
+    return content_text 
+
+@tool
+def shipping_fee( order_amount : int , island : bool ) -> str:
+    """주문 금액(order_amount)과 제주/도서산간 여부(island)를 받아 최종 배송비 계산할 때 사용합니다."""
+    base_fee = 0 if order_amount >= 50000 else 3000
+    extra_fee = 3000 if island else 0 
+    return f'총 배송비 { base_fee + extra_fee }원(추가비용:{extra_fee}원 )'
+
+##### 여러가지 #tool(함수) 만들어서 LLM 해당 tool 사용해야 할 이유/근거 명시
+tools = [ search_rag , shipping_fee ] # 리스트에 여러개 tool 함수 담아준다.
+
+
+# 5-2) 랭그래프 구성
+# (1) 상태 준비 : 현재 대화 상태(state/여러 툴 상태공유) 받아 LLM 다음 행동 결정하는 노드
+from langchain_core.messages import SystemMessage
+def agent_node( state ) :  # 에이전트가 도구 활용 지침을 시스템 메시지 담기
+    sys_msg = SystemMessage( content = """사내 규정 및 고객 응대 AI에이전트 입니다. 
+    등록된 정책의 요약을 요청받으면 search_rag를 사용하세요.
+    주문 금액과 배송 지역이 주어지고 배송비 계산을 요청받으면 shipping_fee를 사용하세요.
+    두 요청이 함께 들어오면 두 도구를 모두 사용하고, 정책 요약과 계산 결과를 구분해 답변하세요.
+    문서 검색 결과가 없으면 정책은 확인할 수 없다고 설명하고, 배송비 계산 결과는 별도로 전달하세요.""")
+    response = get_llm().bind_tools(tools).invoke( [sys_msg] + state['messages'] ) # 시스템 메시지와 누적된 대화내역 함께 전달 
+    return { "messages" : [response] } # LLM 응답 메시지를 messages 리스트에 추가한다. 
+
+# (2) 상태 (그래프) 배치, 설치: pip install langgraph
+from langgraph.graph import StateGraph, MessagesState
+workflow = StateGraph( MessagesState ) # 메시지 상태 구조를 사용하는 랭그래프 워크플로우 객체 생성 
+workflow.add_node( 'agent' , agent_node ) # 'agent' 라는 이름으로 LLM 판단 하고 상태 그래프 등록
+
+# (3) 툴 흐름 연결 
+from langgraph.prebuilt import ToolNode , tools_condition
+workflow.add_node( 'tools' , ToolNode( tools ) ) # ToolNode( 내가만든 툴리스트 )
+
+from langgraph.graph import START 
+workflow.add_edge( START, 'agent') # 랭그래프가 시작하면 연결한 노드 명 
+workflow.add_conditional_edges('agent',  tools_condition ) # 'agent' 노드가 실행 이후 분기 판단
+workflow.add_edge( 'tools' , 'agent' ) # 'tools 노드가 실행 이후 'agent' 순환 연결 
+# (4) 최종 플로우 조립 
+agent_graph = workflow.compile() # 정의된 노드/엣지 가 등록된 플로우 컴파일
+
+# 5-3) 랭그래프 서비스 실행 
+from langchain_core.messages import HumanMessage, ToolMessage
+def rag_agent( contents ) :
+    # 5-2) 에서 정의한 그래프 플로우 가지고 LLM 시작 
+    # agent_graph.invoke( {"messages" : [HumanMessage(content= 사용자의프롬프트 )] } )
+    result = agent_graph.invoke( 
+        {"messages" : [HumanMessage(content= contents )] } 
+    )
+    messages = result["messages"]
+    called_tools = [
+        message.name for message in messages
+        if isinstance(message, ToolMessage) and message.name
+    ]
+    return {
+        "답변": StrOutputParser().invoke(messages[-1]),
+        "실행도구": list(dict.fromkeys(called_tools)),
+    }

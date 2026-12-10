@@ -7,6 +7,16 @@ const documentForm = document.querySelector("#document-form");
 const documentInput = document.querySelector("#document-content");
 const documentButton = documentForm.querySelector("button");
 const documentStatus = document.querySelector("#document-status");
+const exampleButton = document.querySelector("#example-question");
+const toolLabels = {
+  search_rag: "문서 검색",
+  shipping_fee: "배송비 계산",
+};
+
+exampleButton.addEventListener("click", () => {
+  input.value = "등록된 문서에서 배송비 정책을 찾아 요약하고, 주문 금액이 42,000원이고 배송지가 제주일 때 최종 배송비도 계산해줘.";
+  input.focus();
+});
 
 async function postContents(path, contents, failureMessage) {
   const response = await fetch(path, {
@@ -76,6 +86,10 @@ form.addEventListener("submit", async (event) => {
   try {
     const data = await postContents("/rag", question, "답변을 가져오지 못했습니다.");
     addMessage("챗봇", data["답변"]);
+    if (data["실행도구"]?.length) {
+      const labels = data["실행도구"].map((name) => toolLabels[name] ?? name);
+      addMessage("실행한 도구", labels.join(", "), "tool-summary");
+    }
     status.textContent = "";
   } catch (error) {
     status.textContent = error instanceof TypeError ? "서버에 연결할 수 없습니다." : error.message;

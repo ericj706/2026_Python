@@ -10,12 +10,12 @@ async def chain(body: dict):
     return rag_chain(body['content'])
 
 
-# 3) 질문 -> 청크 유사도 -> LLM API REST
+# 3) 질문 -> LangGraph 도구 실행 -> 답변
 @router.post("/rag")
-async def rag(body:dict) :
-    from Service import rag_gemini
+def rag(body: dict):
+    from Service import rag_agent
 
-    return rag_gemini(body['contents'])
+    return rag_agent(body["contents"])
 
 # 2) 질문 -> 청크 유사도 조회 REST
 @router.post("/search")
