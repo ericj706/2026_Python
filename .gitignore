@@ -1,3 +1,6 @@
 day10/서울특별시 공공자전거 대여이력 정보_2601.csv
 day10/서울특별시 공공자전거 대여이력 정보_2602.csv
 day10/train.csv
+
+*.onnx
+*.onnx.data

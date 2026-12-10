@@ -1,0 +1,24 @@
+:root {
+  font-family: "Malgun Gothic", system-ui, sans-serif;
+  color: #14352f;
+  background: #edf4f2;
+}
+* { box-sizing: border-box; }
+body { margin: 0; padding: clamp(12px, 5vw, 56px); }
+main { max-width: 760px; margin: auto; background: white; border-radius: 20px; overflow: hidden; }
+header { padding: 24px; background: #124d43; color: white; }
+h1 { margin: 0; font-size: clamp(1.25rem, 4vw, 1.75rem); }
+.messages { display: flex; flex-direction: column; gap: 12px; height: clamp(220px, 53vh, 520px); overflow: auto; padding: 24px; }
+.message { align-self: flex-start; max-width: 88%; margin: 0; padding: 12px 16px; background: #edf4f2; border-radius: 14px; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; }
+.message.user { align-self: flex-end; background: #124d43; color: white; }
+form { border-top: 1px solid #d9e7e3; padding: 16px 24px; }
+label { display: block; margin-bottom: 8px; font-weight: 700; }
+.composer { display: flex; gap: 8px; }
+input, textarea, button { font: inherit; padding: 12px; border-radius: 10px; }
+input { flex: 1; min-width: 0; border: 1px solid #8ba8a0; }
+button { background: #124d43; color: white; border: 0; cursor: pointer; }
+button:disabled { opacity: .6; cursor: wait; }
+.status { min-height: 1.4em; margin: 8px 0 0; font-size: .875rem; }
+.document-panel { background: #f5faf8; border-bottom: 1px solid #d9e7e3; }
+.document-panel summary { padding: 16px 24px; cursor: pointer; font-weight: 700; }
+.document-panel textarea { display: block; width: 100%; margin-bottom: 12px; border: 1px solid #8ba8a0; resize: vertical; }

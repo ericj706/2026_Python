@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>성결대학교 안내 챗봇</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/chat.js" defer></script>
+</head>
+<body>
+  <main>
+    <header><h1>성결대학교 안내 챗봇</h1></header>
+    <details class="document-panel">
+      <summary>참고 문서 등록</summary>
+      <form id="document-form">
+        <label for="document-content">문서 본문</label>
+        <textarea id="document-content" rows="5" placeholder="성결대학교 안내 문서의 본문을 붙여 넣으세요." required></textarea>
+        <button type="submit">문서 등록</button>
+        <p id="document-status" class="status" role="status"></p>
+      </form>
+    </details>
+    <div id="messages" class="messages" role="log" aria-label="대화 내용">
+      <p class="message">안녕하세요. 성결대학교에 대해 궁금한 점을 물어보세요.</p>
+    </div>
+    <form id="chat-form">
+      <label for="question">질문</label>
+      <div class="composer">
+        <input id="question" name="question" placeholder="성결대학교가 뭐야?" required>
+        <button type="submit">보내기</button>
+      </div>
+      <p id="status" class="status" role="status"></p>
+    </form>
+  </main>
+</body>
+</html>
