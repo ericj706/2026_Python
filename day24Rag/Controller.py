@@ -1,6 +1,21 @@
 from fastapi import APIRouter
 router = APIRouter() # 라우터 객체
-from Service import (ingest_doc,search_chunks,rag_gemini)
+from Service import (ingest_doc,search_chunks,rag_gemini,rag_chain,rag_agent,rag_pointer)
+
+# 6-2) 대화 삭제
+@router.delete('/pointer')
+async def delete_pointer(thread_id) :
+    return delete_pointer(thread_id)
+
+# 6-1) 대화기록 checkpointer
+@router.post('/pointer')   # ?thread_id = 방번호
+async def rag_pointer(body : dict, thread_id) :
+    return rag_pointer(body['contents'], thread_id)
+
+# 5) 랭그래프 
+@router.post("/agent")
+async def agent( body: dict ):
+    return rag_agent( body['contents'] )
 
 # 4) 3)과 결과는 같지만 AI파이프라인 만들기
 @router.post("/chain")

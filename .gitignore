@@ -4,3 +4,5 @@ day10/train.csv
 
 model.onnx
 model.onnx.data
+
+.env

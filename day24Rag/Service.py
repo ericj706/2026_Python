@@ -23,12 +23,14 @@ import psycopg2
 from pgvector.psycopg2 import register_vector
 DB_CONFIG = { 'host':'127.0.0.1', 'port':5432, 'dbname':'mydb','user':'root','password':"1234" }
 # ----------------------------------------------------------------------------------------------------------------
-
+import os
+from dotenv import load_dotenv
 # 3) LLM API 호출하여 RAG 
 # 제미나이 모델 API 설치, pip install langchain_google_genai 
 from langchain_google_genai import ChatGoogleGenerativeAI
 # 3-1) 키 발급( 강의자료 참고 )
-GEMINI_API_KEY = ""
+load_dotenv()
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
 # 3-2) 모델 설정
 LLM = ChatGoogleGenerativeAI(
     model = "gemini-3.5-flash-lite",
@@ -179,6 +181,51 @@ def rag_agent( contents ) :
     # 5-2) 에서 정의한 그래프 플로우 가지고 LLM 시작 
     # agent_graph.invoke( {"messages" : [HumanMessage(content= 사용자의프롬프트 )] } )
     result = agent_graph.invoke( 
-        {"messages" : [HumanMessage(content= contents )] } 
+        {"messages" : [HumanMessage(content= contents )] }, # 사용자 질문/프롬프트 최소 실행
+        config={"recursion_limit" : 10 } # 에이전트가 툴 사용하는 반복 수 제한 5 ~ 10
     )
-    return result['messages'][-1].content[0]['text'] # 에이전트 여러번 실행 가능하므로 [-1] 마지막의 답변만 반환
+    # 에이전트 여러번 실행 가능 하므로 [-1] 마지막의 답변만 반환 
+    answer = result['messages'][-1].content
+    if isinstance( answer , list ) : # 해당 하는 답변이 리스트 타입 이면  
+        answer = answer[0]['text']  # 첫번째 요소의 답변 꺼내기 
+    return answer
+# 실행확인 : 도커에서 PGVECTOR 실행
+# 주의할점 : (1) tool 메소드에서 타입 꼭 명시 , 변수명:타입명  (2) 루프제한 config={"recursion_limit" : 제한수 }
+
+
+# 6) 채팅 상태 기억하는 에이전트
+# 설치 : pip install langgraph-checkpoint-postgres "psycopg[binary]"
+# 1) 데이터베이스 연결
+from psycopg import Connection
+# 트랜잭션 : 여러가지 DML(INSERT,UPDATE,DELETE등)을 하나의 논리로 묶어서 하나라도 실패하면 ROLLBACK 모두 성공하면 성공
+from psycopg.rows import dict_row # 조회/저장 상태 딕셔너리 직렬화
+pg_conn = Connection.connect(**DB_CONFIG , autocommit = True , row_factory = dict_row)
+
+# 6-2) 랭그래프 대화 상태를 연동한 DB에 저장하고 체크포인트 불러오기
+from langgraph.checkpoint.postgres import PostgresSaver
+memory = PostgresSaver(pg_conn)
+memory.setup() # 최초 실행시 기록 저장을 위한 체크포인트 테이블 자동 생성
+# checkpoint : 랭그래프내 각단계의 스냅샷(상태저장)
+# checkpoint_blobs : 데이터들을 직렬화해서 byte로 저장
+# checkpoint_writes : 노드가 실행되는 동안 발생하는 중간 쓰기 저정
+# checkpoint_migrations : 변경이력을 관리
+chat_agent_graph = workflow.compile( checkpointer = memory ) # 현재 사용중인 랭그래프 워크플로우
+
+# 6-3) 대화기록
+def rag_pointer(contents:str , thread_id:str) : 
+    result = chat_agent_graph.invoke( 
+        { 'message' : [HumanMessage(content = contents)] }, # 사용자의 질문
+        # thread_id : 대화기록에 세션 구분식별자 , 주로 회원pk 또는 채팅방번호
+        config = { 'configurable' : {'thread_id' : thread_id } , 'recursion_limit' : 10 }
+    )
+    answer = result['messages'][-1].content
+    if isinstance(answer , list) :
+        answer = answer[0]['text']
+    return{'세션ID' : thread_id , '질문' : contents , '답변' : answer}
+
+# 6-4) 대화기록 삭제
+def delete_pointer(thread_id:str) :
+    # 대화 메모리에서 특정한 스레드/세션 삭제
+    # memory.delete_thread(thread_id)
+    memory.delete_thread(thread_id)
+    return{'상태' , '삭제완료'}
