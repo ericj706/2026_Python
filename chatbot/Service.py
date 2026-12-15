@@ -1,9 +1,7 @@
-from functools import lru_cache
-
 # 0) 공통 모델 
 import onnxruntime as ort 
 import numpy as np
-session = ort.InferenceSession( "chatbot/model.onnx")
+session = ort.InferenceSession( "day24Rag/model.onnx")
 from transformers import AutoTokenizer
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 tokenizer =  AutoTokenizer.from_pretrained('jhgan/ko-sroberta-multitask') 
@@ -25,13 +23,20 @@ import psycopg2
 from pgvector.psycopg2 import register_vector
 DB_CONFIG = { 'host':'127.0.0.1', 'port':5432, 'dbname':'mydb','user':'root','password':"1234" }
 # ----------------------------------------------------------------------------------------------------------------
-
+import os
+from dotenv import load_dotenv
 # 3) LLM API 호출하여 RAG 
 # 제미나이 모델 API 설치, pip install langchain_google_genai 
 from langchain_google_genai import ChatGoogleGenerativeAI
-@lru_cache(maxsize=1)
-def get_llm():
-    return ChatGoogleGenerativeAI(model="gemini-3.5-flash-lite", temperature=0.0)
+# 3-1) 키 발급( 강의자료 참고 )
+load_dotenv()
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
+# 3-2) 모델 설정
+LLM = ChatGoogleGenerativeAI(
+    model = "gemini-3.5-flash-lite",
+    google_api_key = GEMINI_API_KEY, 
+    temperature=0.0 # 창의성 억제 0으로 하여금 내부 자료만 참고  
+)
 # 3-3) RAG 서비스 
 def rag_gemini( contents ) : 
     results = search_chunks( contents ) # 1. LLM 참고할 유사한 청크 찾기 
@@ -45,7 +50,7 @@ def rag_gemini( contents ) :
     [참고 문서] {content_text}
     [질문] { contents }"""
     # 4. LLM 실행 ,  
-    response  = get_llm().invoke( prompt_text )   # LLM 실행 , response = LLM.invoke( 프롬프트 )  
+    response  = LLM.invoke( prompt_text )   # LLM 실행 , response = LLM.invoke( 프롬프트 )  
     answer = response.content[0]['text']               # LLM 답변 , response.content[0]['text']
     return {'질문' : contents , '답변':answer , '참고문서' : results }
 
@@ -103,17 +108,18 @@ rag_prompt =ChatPromptTemplate.from_messages([
 ])
 # 2) 체인 순서 정하기 , 프롬프트 -> LLM -> 파싱(StrOutputParser)
 from langchain_core.output_parsers import StrOutputParser 
-# 4) 
+lang_chain = rag_prompt | LLM | StrOutputParser()
+# 4)
 def rag_chain( contents ):
     results = search_chunks( contents ) # 1. 질문에 따른 유사도한 청크 찾기
     content_text = "" # 2.여러개 청크 들을 한문장(하나의 프롬프트) 으로 만들기
     for r in results :
         content_text += f'-[청크 {r['청크번호']} 유사도:{r['유사도']} 원문:{r['원문']} ] \n'
     # 3. 3-3) 4 와 다르게 체인 사용
-    lang_chain = rag_prompt | get_llm() | StrOutputParser()
     answer = lang_chain.invoke( { 'content_text' : content_text , 'contents': contents } )
     # 4. 결과
     return {'질문' : contents , '답변':answer , '참고문서' : results }
+
 
 #5) 랭그래프에서 사용할 도구 만들기 
 from langchain_core.tools import tool # 랭그래프(에이전트) 에서 제공 하는 기능/도구
@@ -140,6 +146,7 @@ def shipping_fee( order_amount : int , island : bool ) -> str:
 
 ##### 여러가지 #tool(함수) 만들어서 LLM 해당 tool 사용해야 할 이유/근거 명시
 tools = [ search_rag , shipping_fee ] # 리스트에 여러개 tool 함수 담아준다.
+LLM_WITH_TOOLS = LLM.bind_tools( tools ) # LLM 사용 가능 하도록 tools(리스트) 전달한다.
 
 
 # 5-2) 랭그래프 구성
@@ -147,11 +154,9 @@ tools = [ search_rag , shipping_fee ] # 리스트에 여러개 tool 함수 담�
 from langchain_core.messages import SystemMessage
 def agent_node( state ) :  # 에이전트가 도구 활용 지침을 시스템 메시지 담기
     sys_msg = SystemMessage( content = """사내 규정 및 고객 응대 AI에이전트 입니다. 
-    등록된 정책의 요약을 요청받으면 search_rag를 사용하세요.
-    주문 금액과 배송 지역이 주어지고 배송비 계산을 요청받으면 shipping_fee를 사용하세요.
-    두 요청이 함께 들어오면 두 도구를 모두 사용하고, 정책 요약과 계산 결과를 구분해 답변하세요.
-    문서 검색 결과가 없으면 정책은 확인할 수 없다고 설명하고, 배송비 계산 결과는 별도로 전달하세요.""")
-    response = get_llm().bind_tools(tools).invoke( [sys_msg] + state['messages'] ) # 시스템 메시지와 누적된 대화내역 함께 전달 
+    질문에 답하기 위해 필요한 도구(search_rag, shipping_fee )를 적극 활용하고,
+    문서 검색 결과가 없으면 추측하지 말고 찾을 수 없다고 답변하세요.""")
+    response = LLM_WITH_TOOLS.invoke( [sys_msg] + state['messages'] ) # 시스템 메시지와 누적된 대화내역 함께 전달 
     return { "messages" : [response] } # LLM 응답 메시지를 messages 리스트에 추가한다. 
 
 # (2) 상태 (그래프) 배치, 설치: pip install langgraph
@@ -171,19 +176,109 @@ workflow.add_edge( 'tools' , 'agent' ) # 'tools 노드가 실행 이후 'agent' 
 agent_graph = workflow.compile() # 정의된 노드/엣지 가 등록된 플로우 컴파일
 
 # 5-3) 랭그래프 서비스 실행 
-from langchain_core.messages import HumanMessage, ToolMessage
+from langchain_core.messages import HumanMessage
 def rag_agent( contents ) :
     # 5-2) 에서 정의한 그래프 플로우 가지고 LLM 시작 
     # agent_graph.invoke( {"messages" : [HumanMessage(content= 사용자의프롬프트 )] } )
     result = agent_graph.invoke( 
-        {"messages" : [HumanMessage(content= contents )] } 
+        {"messages" : [HumanMessage(content= contents )] }, # 사용자 질문/프롬프트 최소 실행
+        config={"recursion_limit" : 10 } # 에이전트가 툴 사용하는 반복 수 제한 5 ~ 10
     )
-    messages = result["messages"]
-    called_tools = [
-        message.name for message in messages
-        if isinstance(message, ToolMessage) and message.name
-    ]
-    return {
-        "답변": StrOutputParser().invoke(messages[-1]),
-        "실행도구": list(dict.fromkeys(called_tools)),
-    }
+    # 에이전트 여러번 실행 가능 하므로 [-1] 마지막의 답변만 반환 
+    answer = result['messages'][-1].content
+    if isinstance( answer , list ) : # 해당 하는 답변이 리스트 타입 이면  
+        answer = answer[0]['text']  # 첫번째 요소의 답변 꺼내기 
+    return answer
+# 실행확인 : 도커에서 PGVECTOR 실행
+# 주의할점 : (1) tool 메소드에서 타입 꼭 명시 , 변수명:타입명  (2) 루프제한 config={"recursion_limit" : 제한수 }
+
+
+# 6) 채팅 상태 기억하는 에이전트
+# 설치 : pip install langgraph-checkpoint-postgres "psycopg[binary]"
+# 1) 데이터베이스 연결
+from psycopg import Connection
+# 트랜잭션 : 여러가지 DML(INSERT,UPDATE,DELETE등)을 하나의 논리로 묶어서 하나라도 실패하면 ROLLBACK 모두 성공하면 성공
+from psycopg.rows import dict_row # 조회/저장 상태 딕셔너리 직렬화
+pg_conn = Connection.connect(**DB_CONFIG , autocommit = True , row_factory = dict_row)
+
+# 6-2) 랭그래프 대화 상태를 연동한 DB에 저장하고 체크포인트 불러오기
+from langgraph.checkpoint.postgres import PostgresSaver
+memory = PostgresSaver(pg_conn)
+memory.setup() # 최초 실행시 기록 저장을 위한 체크포인트 테이블 자동 생성
+# checkpoint : 랭그래프내 각단계의 스냅샷(상태저장)
+# checkpoint_blobs : 데이터들을 직렬화해서 byte로 저장
+# checkpoint_writes : 노드가 실행되는 동안 발생하는 중간 쓰기 저정
+# checkpoint_migrations : 변경이력을 관리
+chat_agent_graph = workflow.compile( checkpointer = memory ) # 현재 사용중인 랭그래프 워크플로우
+
+# 6-3) 대화기록
+def message_text(content):
+    if isinstance(content, str):
+        return content
+    return ''.join(
+        block if isinstance(block, str) else block.get('text', '')
+        for block in content if isinstance(block, (str, dict))
+    )
+
+def rag_pointer(contents:str , thread_id:str) : 
+    result = chat_agent_graph.invoke( 
+        { 'messages' : [HumanMessage(content = contents)] }, # 사용자의 질문
+        # thread_id : 대화기록에 세션 구분식별자 , 주로 회원pk 또는 채팅방번호
+        config = { 'configurable' : {'thread_id' : thread_id } , 'recursion_limit' : 10 }
+    )
+    answer = message_text(result['messages'][-1].content)
+    return{'세션ID' : thread_id , '질문' : contents , '답변' : answer}
+
+# 6-4) 대화기록 삭제
+def delete_pointer(thread_id:str) :
+    # 대화 메모리에서 특정한 스레드/세션 삭제
+    # memory.delete_thread(thread_id)
+    memory.delete_thread(thread_id)
+    return {'상태': '삭제완료'}
+
+# 6-5) 세션/스레드 별 대화내역 전체 조회
+def history_pointer(thread_id:str) :
+    config = { "configurable" : {'thread_id' : thread_id} }
+    # .state( {"configurable" : {'thread_id' : 조회할 세션}} )
+    state = chat_agent_graph.get_state( config )
+    # type:human 사람 , type:ai 답변
+    # 1) 대화내역이 없으면
+    if not state.values or 'messages' not in state.values :
+        return {'총 메시지 수': 0, '대화목록': []}
+    # 2) 대화내역이 있으면 human과 ai 구분
+    history = []
+    for msg in state.values['messages'] :
+        if msg.type == 'human' :  # 메시지 타입이 human 이면
+            history.append( {'역할':'user' , '내용': msg.content} )
+        elif msg.type == 'ai' and not msg.tool_calls:
+            text = message_text(msg.content)
+            if text:
+                history.append({'역할': 'assistant', '내용': text})
+    return {'총 메시지 수': len(history), '대화목록': history}
+
+
+# 6-6) 각 대화방의 마지막 체크포인트에서 목록에 필요한 정보만 가져온다.
+def list_rooms():
+    with pg_conn.cursor() as cursor:
+        cursor.execute("""
+            SELECT DISTINCT ON (thread_id) thread_id, checkpoint->>'ts' AS updated
+            FROM checkpoints
+            WHERE checkpoint_ns = ''
+            ORDER BY thread_id, checkpoint_id DESC
+        """)
+        rows = cursor.fetchall()
+
+    rooms = []
+    for row in rows:
+        history = history_pointer(row['thread_id'])['대화목록']
+        if not history:
+            continue
+        rooms.append({
+            'id': row['thread_id'],
+            'title': history[0]['내용'][:80],
+            'preview': history[-1]['내용'][:140],
+            'count': len(history),
+            'updated': row['updated'],
+        })
+    return sorted(rooms, key=lambda room: room['updated'] or '', reverse=True)
+

@@ -1,6 +1,13 @@
 from fastapi import APIRouter
 router = APIRouter() # 라우터 객체
-from Service import (ingest_doc,search_chunks,rag_gemini,rag_chain,rag_agent,rag_pointer)
+from Service import (ingest_doc,search_chunks,rag_gemini,
+                     rag_chain,rag_agent,rag_pointer,
+                     delete_pointer,history_pointer)
+
+# 6-3) 대화 목록 조회(전체 대화 내용 확인)
+@router.get('/pointer')     
+async def get_pointer(thread_id) :
+    return history_pointer(thread_id)
 
 # 6-2) 대화 삭제
 @router.delete('/pointer')

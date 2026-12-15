@@ -16,6 +16,11 @@ app.mount("/static", StaticFiles(directory=frontend), name="static")
 def home():
     return FileResponse(frontend / "index.html")
 
+
+@app.get("/rooms", include_in_schema=False)
+def rooms():
+    return FileResponse(frontend / "rooms.html")
+
 # 1) fastAPI 실행
 if __name__ == "__main__":
     uvicorn.run("AppStart:app",
